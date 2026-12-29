@@ -16,10 +16,11 @@ import Foundation
 /// exponential normalizers, the ERB gain mask and the complex *deep filter* — is
 /// host DSP on Accelerate/vDSP, driven by the constants in `dfn3_aux.bin`.
 ///
-/// The whole recipe is verified bit-for-bit against DeepFilterNet's own `libdf`
-/// (see the package tests): `erb` = `10·log10(|X|²·erb_fb + 1e-10)`, mean-norm
-/// `(x − s)/40`, unit-norm `x/√s`, a causal 5-tap complex filter over the lowest
-/// 96 bins, ERB gains elsewhere.
+/// The recipe is DeepFilterNet's own, and the package tests compare the result
+/// with the original program's output: the spectrum scaled by `1/nFFT`, `erb` =
+/// `10·log10(|X|²·erb_fb + 1e-10)`, mean-norm `(x − s)/40`, unit-norm `x/√s`, a
+/// 5-tap complex filter over the lowest 96 bins that reads two frames ahead, ERB
+/// gains elsewhere.
 final class DeepFilterNet3 {
 
     // Model geometry (fixed by the trained network).
@@ -29,6 +30,7 @@ final class DeepFilterNet3 {
     static let erbBands = 32
     static let dfBins = 96         // deep filter operates on the lowest 96 bins
     static let dfOrder = 5         // 5-tap complex filter
+    static let dfLookahead = 2     // of which 2 taps lie ahead of the frame
     static let sampleRate = 48_000.0
     static let maxFrames = 6_000   // model's RangeDim upper bound (~60 s per call)
 
@@ -141,14 +143,21 @@ final class DeepFilterNet3 {
         return out
     }
 
-    // MARK: - Features (ERB + unit norm), scale-invariant
+    // MARK: - Features (ERB + unit norm)
+
+    /// The network's inputs. They depend on the spectrum's scale (the unit norm
+    /// divides by a square root, and the running averages start at fixed
+    /// levels), so the spectrum is first scaled as `libdf` scales it.
 
     private func features(_ specR: [Float], _ specI: [Float], frames: Int) -> (erb: [Float], specR: [Float], specI: [Float]) {
         let bins = Self.bins, bands = Self.erbBands, df = Self.dfBins
 
+        // `libdf`'s analysis scale: 2·hop / nFFT², which is 1/nFFT at 50 % overlap.
+        let scale = Float(2 * Self.hop) / Float(Self.nFFT * Self.nFFT)
+
         // Power spectrum, then ERB band energies = power · erb_fb  [frames × 32].
         var power = [Float](repeating: 0, count: frames * bins)
-        for i in 0..<(frames * bins) { power[i] = specR[i] * specR[i] + specI[i] * specI[i] }
+        for i in 0..<(frames * bins) { power[i] = (specR[i] * specR[i] + specI[i] * specI[i]) * scale * scale }
         var erbEnergy = [Float](repeating: 0, count: frames * bands)
         aux.erbFb.withUnsafeBufferPointer { fb in
             power.withUnsafeBufferPointer { p in
@@ -180,7 +189,7 @@ final class DeepFilterNet3 {
         for t in 0..<frames {
             let sBase = t * bins, fBase = t * df
             for f in 0..<df {
-                let re = specR[sBase + f], im = specI[sBase + f]
+                let re = specR[sBase + f] * scale, im = specI[sBase + f] * scale
                 let mag = (re * re + im * im).squareRoot()
                 unitState[f] = mag * oneMinusA + unitState[f] * a
                 let inv = 1 / unitState[f].squareRoot()
@@ -271,14 +280,15 @@ final class DeepFilterNet3 {
         var outI = [Float](repeating: 0, count: frames * bins)
         for i in 0..<(frames * bins) { outR[i] = specR[i] * gains[i]; outI[i] = specI[i] * gains[i] }
 
-        // Deep filter: causal 5-tap complex FIR over the lowest 96 bins,
-        // replacing the ERB-gained values there. Tap i uses frame (t−4+i).
+        // Deep filter: 5-tap complex FIR over the lowest 96 bins, replacing the
+        // ERB-gained values there. Tap i uses frame (t−2+i): two frames back,
+        // the frame itself, two ahead.
         for t in 0..<frames {
             for f in 0..<df {
                 var accR: Float = 0, accI: Float = 0
                 for i in 0..<order {
-                    let src = t - (order - 1) + i
-                    if src < 0 { continue }
+                    let src = t - (order - 1) + Self.dfLookahead + i
+                    if src < 0 || src >= frames { continue }
                     let sBase = src * bins + f
                     let re = specR[sBase], im = specI[sBase]
                     let cBase = ((i * frames + t) * df + f) * 2

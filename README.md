@@ -70,12 +70,16 @@ try await AudioCleaner.clean(videoURL: url, noiseReducer: DeepFilterNetReducer()
 
 DeepFilterNet3 is **48 kHz native**. The neural forward pass runs in Core ML; the
 STFT, ERB filterbank, the two exponential normalizers, and the complex *deep
-filter* run on Accelerate/vDSP — all verified bit-for-bit against DeepFilterNet's
-own `libdf` and matching the reference PyTorch model at 99.9%. Audio at any other
+filter* run on Accelerate/vDSP, and a test compares the result with the original
+program's output on real speech. Audio at any other
 rate is resampled to 48 kHz for the pass and back. If the model can't load on the
 current platform, the audio passes through untouched, so a caller can always fall
 back to `SpectralGateReducer`. The model is Apache-2.0 / MIT
 ([`aufklarer/DeepFilterNet3-CoreML`](https://huggingface.co/aufklarer/DeepFilterNet3-CoreML)).
+
+Measured on ten 12-second mixes from the VoiceBank-DEMAND test set (speech in
+real room noise, 5.2 dB untouched): 18.2 dB SI-SDR. Versions before 1.0.1 scored
+9.7 dB and came out 20 ms late; two steps of the recipe were wrong.
 
 **Picking a tier:** `SpectralGate` is the safe default and the universal
 fallback; reach for DeepFilterNet3 when the noise is loud or non-stationary and
@@ -105,5 +109,9 @@ swift test
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+The test fixture is two seconds of a LibriSpeech recording (CC BY 4.0,
+[openslr.org/12](https://www.openslr.org/12)) mixed with room noise from
+VoiceBank-DEMAND (CC BY 4.0).
 
 Bundled or downloaded models keep their own licences; see the notes above where a model is named.
