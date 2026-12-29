@@ -22,7 +22,9 @@ public protocol NoiseReducer: Sendable {
     ///   - channels: One `[Float]` per channel, at `sampleRate`.
     ///   - sampleRate: Samples per second.
     ///   - progress: Optional `0…1` callback for the stage.
-    func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: ((Double) -> Void)?)
+    /// - Throws: Whatever kept it from working. A reducer never hands back
+    ///   untouched audio as if it had been cleaned.
+    func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: (@Sendable (Double) -> Void)?) async throws
 }
 
 /// The built-in spectral-subtraction gate — instant, deterministic, no model,
@@ -37,7 +39,7 @@ public struct SpectralGateReducer: NoiseReducer {
         self.strength = strength
     }
 
-    public func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: ((Double) -> Void)?) {
+    public func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: (@Sendable (Double) -> Void)?) {
         SpectralGate.process(&channels, strength: strength, progress: progress)
     }
 }

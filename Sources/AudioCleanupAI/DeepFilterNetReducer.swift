@@ -21,24 +21,33 @@ import Foundation
 /// ```
 ///
 /// The network is 48 kHz native; audio at any other rate is resampled to 48 kHz
-/// for the pass and back afterwards. If the model can't load on the current
-/// platform the audio is left untouched, so a caller can always fall back to the
-/// built-in ``SpectralGateReducer``.
+/// for the pass and back afterwards. If the model can't load or run on the
+/// current platform it throws, and the caller can fall back to the built-in
+/// ``SpectralGateReducer``.
 public struct DeepFilterNetReducer: NoiseReducer {
 
-    public init() {}
+    /// The most any noise is turned down, in decibels; nil takes out all it can.
+    /// The original calls it the attenuation limit.
+    public var attenuationLimit: Double?
 
-    public func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: ((Double) -> Void)?) {
-        guard !channels.isEmpty, let engine = try? DeepFilterNet3() else { return }
+    public init(attenuationLimit: Double? = nil) {
+        self.attenuationLimit = attenuationLimit
+    }
+
+    public func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: (@Sendable (Double) -> Void)?) throws {
+        guard !channels.isEmpty else { return }
+        let engine = try DeepFilterNet3()
         let native = sampleRate
         let target = DeepFilterNet3.sampleRate
 
         for index in channels.indices {
             let original = channels[index]
             let at48 = native == target ? original : Self.resample(original, from: native, to: target)
-            let enhanced48 = (try? engine.enhance(at48)) ?? at48
+            let enhanced48 = try engine.enhance(at48)
             let back = native == target ? enhanced48 : Self.resample(enhanced48, from: target, to: native)
-            channels[index] = Self.matchLength(back, to: original.count)
+            let cleaned = Self.matchLength(back, to: original.count)
+            let kept = attenuationLimit.map { Float(pow(10, -abs($0) / 20)) } ?? 0
+            channels[index] = kept == 0 ? cleaned : zip(original, cleaned).map { $0 * kept + $1 * (1 - kept) }
             progress?(Double(index + 1) / Double(channels.count))
         }
     }

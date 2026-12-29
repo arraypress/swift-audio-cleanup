@@ -60,8 +60,20 @@ struct DeepFilterNet3Tests {
     func reducerRoundTrip() throws {
         let input = try loadFloats("fixture_in")
         var channels = [input]
-        DeepFilterNetReducer().reduce(&channels, sampleRate: 48_000, progress: nil)
+        try DeepFilterNetReducer().reduce(&channels, sampleRate: 48_000, progress: nil)
         #expect(channels.count == 1)
         #expect(channels[0].count == input.count)
+    }
+
+    /// A limit leaves that share of the original in, and no limit leaves none.
+    @Test("The attenuation limit mixes the original back in")
+    func attenuationLimit() throws {
+        let input = try loadFloats("fixture_in")
+        var (all, some, none) = ([input], [input], [input])
+        try DeepFilterNetReducer().reduce(&all, sampleRate: 48_000, progress: nil)
+        try DeepFilterNetReducer(attenuationLimit: 20).reduce(&some, sampleRate: 48_000, progress: nil)
+        try DeepFilterNetReducer(attenuationLimit: 0).reduce(&none, sampleRate: 48_000, progress: nil)
+        #expect(zip(zip(input, all[0]), some[0]).allSatisfy { abs($0.0 * 0.1 + $0.1 * 0.9 - $1) < 1e-5 })
+        #expect(none[0] == input)
     }
 }

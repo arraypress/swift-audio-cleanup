@@ -40,7 +40,7 @@ around it stay shared.
 
 ```swift
 public protocol NoiseReducer: Sendable {
-    func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: ((Double) -> Void)?)
+    func reduce(_ channels: inout [[Float]], sampleRate: Double, progress: (@Sendable (Double) -> Void)?) async throws
 }
 ```
 
@@ -68,22 +68,25 @@ try await AudioCleaner.clean(videoURL: url)
 try await AudioCleaner.clean(videoURL: url, noiseReducer: DeepFilterNetReducer())
 ```
 
+`DeepFilterNetReducer(attenuationLimit: 12)` turns noise down by at most 12 dB, for
+a room that should still sound like one.
+
 DeepFilterNet3 is **48 kHz native**. The neural forward pass runs in Core ML; the
 STFT, ERB filterbank, the two exponential normalizers, and the complex *deep
 filter* run on Accelerate/vDSP, and a test compares the result with the original
 program's output on real speech. Audio at any other
 rate is resampled to 48 kHz for the pass and back. If the model can't load on the
-current platform, the audio passes through untouched, so a caller can always fall
-back to `SpectralGateReducer`. The model is Apache-2.0 / MIT
+current platform it throws, so a caller can fall back to `SpectralGateReducer`. The model is Apache-2.0 / MIT
 ([`aufklarer/DeepFilterNet3-CoreML`](https://huggingface.co/aufklarer/DeepFilterNet3-CoreML)).
 
 Measured on ten 12-second mixes from the VoiceBank-DEMAND test set (speech in
 real room noise, 5.2 dB untouched): 18.2 dB SI-SDR. Versions before 1.0.1 scored
 9.7 dB and came out 20 ms late; two steps of the recipe were wrong.
 
-**Picking a tier:** `SpectralGate` is the safe default and the universal
-fallback; reach for DeepFilterNet3 when the noise is loud or non-stationary and
-the target platform has the Neural Engine.
+The gate scores 5.7 dB on the same mixes: it helps with steady hiss and little else.
+
+**Picking a tier:** DeepFilterNet3 wherever it runs; `SpectralGate` where Core ML
+does not, or for steady hiss under something that is not speech.
 
 ## Why not Apple's Voice Isolation?
 

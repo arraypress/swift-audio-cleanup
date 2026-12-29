@@ -73,7 +73,7 @@ public enum AudioCleaner {
         // 2. Noise reduction — the pluggable stage. Default is the spectral
         // gate; an injected reducer (e.g. DeepFilterNet) replaces it.
         if let noiseReducer {
-            noiseReducer.reduce(&channels, sampleRate: sampleRate) { fraction in
+            try await noiseReducer.reduce(&channels, sampleRate: sampleRate) { fraction in
                 progress?(0.2 + fraction * 0.55)
             }
         } else if settings.noiseReduction > 0 {
